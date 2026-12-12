@@ -493,7 +493,7 @@ function requiredSignaturesComplete() {
     .every((question) => signaturePads.get(question.id)?.hasInk());
 }
 
-function showReceipt(bytes, message) {
+function showReceipt(bytes, message, filename) {
   const receipt = document.createElement("section");
   receipt.className = "receipt";
   const title = document.createElement("h2");
@@ -503,7 +503,7 @@ function showReceipt(bytes, message) {
   description.textContent = message;
   const download = document.createElement("a");
   download.className = "download-form";
-  download.download = "toolesspokes-consent.pdf";
+  download.download = filename || "toolesspokes-consent.pdf";
   download.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   download.textContent = "Download form";
   const hint = document.createElement("small");
@@ -618,10 +618,10 @@ form.addEventListener("submit", async (event) => {
     });
     signaturePads.forEach(pad => pad.clear());
     const message = result.sent
-      ? "Your signed PDF was sent."
+      ? "Gmail accepted your email for delivery. You can also download your signed PDF here."
       : "We couldn't confirm your PDF email. Please contact the studio without submitting again.";
     if (result.pdf) {
-      showReceipt(Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0)), message);
+      showReceipt(Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0)), message, result.filename);
     } else {
       statusElement.textContent = "Consent saved. " + message;
     }

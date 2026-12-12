@@ -1,7 +1,8 @@
 import { connect } from "cloudflare:sockets";
 import definition from "./public/questions.json";
 import terms from "./public/terms.txt";
-import { message, pdf, smtp } from "./mail.js";
+import { pdf, submissionTime } from "./document.js";
+import { message, smtp } from "./mail.js";
 
 const encode = text => new TextEncoder().encode(text);
 const base64 = bytes => {
@@ -95,7 +96,7 @@ async function deliver(env,origin,record,attachment,client,roles) {
     try {
       if (email(config.account) && email(to) && config.password) {
         const link = role==="admin" ? origin+"/admin#"+record.reference : "";
-        await gmail(config,{to,body:message(config.account,to,attachment,link)});
+        await gmail(config,{to,body:message(config.account,to,attachment,record,link)});
         status = "sent";
       }
     } catch { /* Keep the record available for retry. */ }
@@ -151,7 +152,7 @@ async function route(request,env) {
     await env.DB.prepare("INSERT INTO submissions(reference,submitted,name,email,record) VALUES(?,?,?,?,?)")
       .bind(record.reference,record.submitted,body.answers.fullName,body.answers.email,JSON.stringify(record)).run();
     const result = await deliver(env,url.origin,record,attachment,body.answers.email,["client","admin"]).catch(()=>({}));
-    return json({sent:result.client==="sent", pdf:attachment},201);
+    return json({sent:result.client==="sent", pdf:attachment, filename:submissionTime(record.submitted).filename},201);
   }
   if (!path.startsWith("/api/admin/")) fail("Not found.",404);
   const supplied = encode(request.headers.get("Authorization") || "");
@@ -176,7 +177,7 @@ async function route(request,env) {
   if (action==="record") return json(record);
   const bytes = await pdf(record);
   if (action==="pdf") return new Response(bytes,{headers:{...headers,"Content-Type":"application/pdf",
-    "Content-Disposition":'attachment; filename="consent-'+reference+'.pdf"'}});
+    "Content-Disposition":'attachment; filename="'+submissionTime(record.submitted).filename+'"'}});
   if (!post) fail("POST required.",405);
   const roles = ["client","admin"].filter(role=>row[role+"_status"]==="failed" ||
     (row[role+"_status"]==="pending" && Date.now()-Date.parse(row.submitted)>120000));

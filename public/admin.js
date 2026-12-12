@@ -52,7 +52,7 @@ async function showRecord(reference) {
     const url = URL.createObjectURL(await api(reference+"/pdf"));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "consent-"+reference+".pdf";
+    link.download = "toolesspokes-consent-"+new Date(Date.parse(data.submitted)+8*3600000).toISOString().slice(0,10)+".pdf";
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
     notice("PDF downloaded.");
@@ -61,6 +61,9 @@ async function showRecord(reference) {
   $("older").hidden = true;
   notice("Viewing one record.");
   window.scrollTo(0,0);
+}
+function deliveryLabel(status) {
+  return status === "sent" ? "accepted by Gmail" : status;
 }
 async function list(before) {
   const data = await api("list"+(before ? "?before="+before : ""));
@@ -77,14 +80,14 @@ async function list(before) {
     const actions = element("div","");
     actions.className = "actions";
     article.append(element("h2",row.name),element("p",row.email+" · "+new Date(row.submitted).toLocaleString()),
-      element("p","Client email: "+row.client_status+" · Admin email: "+row.admin_status),actions);
+      element("p","Client email: "+deliveryLabel(row.client_status)+" · Admin email: "+deliveryLabel(row.admin_status)),actions);
     action(actions,"View signed form",()=>showRecord(row.reference));
     if (row.client_status!=="sent" || row.admin_status!=="sent") {
       action(actions,"Retry unsent email",async()=>{
         const result = await api(row.reference+"/retry",{});
         await list(before);
         const failed = Object.values(result).includes("failed");
-        notice(failed?"Delivery failed. Check Gmail settings.":"Email sent.",failed);
+        notice(failed?"Gmail submission failed. Check Gmail settings.":"Gmail accepted the email for delivery.",failed);
         window.scrollTo(0,0);
       });
     }
