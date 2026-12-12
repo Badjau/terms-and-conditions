@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Consent records | tooless.pokes</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+<main class="page-shell card">
+  <header class="card-header">
+    <p class="eyebrow">tooless.pokes / Admin</p>
+    <h1>Consent records</h1>
+    <p id="status" role="status"></p>
+  </header>
+  <form id="login" method="post" class="acceptance-form">
+    <label>Admin password<input id="password" type="password" required autocomplete="current-password"></label>
+    <button>Sign in</button>
+  </form>
+  <section id="panel" class="acceptance-form" hidden>
+    <div class="actions">
+      <button id="refresh">Latest records</button>
+      <button id="logout" class="secondary-button">Sign out</button>
+    </div>
+    <details id="settings">
+      <summary id="summary">Email settings</summary>
+      <form id="mail" method="post">
+        <label>Gmail account<input id="account" type="email" required></label>
+        <label>Google app password<input id="appPass" type="password" required autocomplete="new-password" placeholder="16 characters"></label>
+        <p>With 2-Step Verification enabled, <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">generate an app password in Google</a> for this site. Spaces are fine.</p>
+        <label>Admin recipient<input id="admin" type="email" required></label>
+        <button>Verify Gmail and save</button>
+      </form>
+    </details>
+    <div id="records"></div>
+    <button id="older" hidden>Older records</button>
+  </section>
+</main>
+</body>
+</html>

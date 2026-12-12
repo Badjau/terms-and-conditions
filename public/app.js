@@ -1,13 +1,10 @@
 const TERMS_FILE = "terms.txt";
 const QUESTIONS_FILE = "questions.json";
 const TERMS_VERSION = "2026-07-13-tattoo-consent";
-const STORAGE_KEY = "terms-and-conditions-acceptances";
-const PDF_EMAIL_ENDPOINT = "https://script.google.com/macros/s/AKfycbxcuKIVr_Lw6UU740FZSFB-WQKaCv6HCdQCyFtUsmMFPqp1rCDAaoSe9W67gcrWTsEq/exec";
-
+let sending = false;
 const form = document.querySelector("#acceptance-form");
 const questionsElement = document.querySelector("#questions");
 const acceptButton = document.querySelector("#accept-button");
-const exportButton = document.querySelector("#export-button");
 const statusElement = document.querySelector("#status");
 
 let formDefinition = null;
@@ -88,6 +85,51 @@ function assertQuestion(question) {
   }
 }
 
+// Decode locally. Only the fitted canvas is included in the consent record.
+async function readSignature(file) {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    throw new Error("Choose a PNG, JPG or WebP image.");
+  }
+  if (file.size > 10 * 1024 * 1024) throw new Error("Choose an image under 10 MB.");
+
+  const image = await createImageBitmap(file);
+  const sheet = document.createElement("canvas");
+  const ctx = sheet.getContext("2d");
+  try {
+    const scale = Math.min(1, 1800 / Math.max(image.width, image.height));
+    sheet.width = Math.max(1, Math.round(image.width * scale));
+    sheet.height = Math.max(1, Math.round(image.height * scale));
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, sheet.width, sheet.height);
+    ctx.drawImage(image, 0, 0, sheet.width, sheet.height);
+  } finally {
+    image.close();
+  }
+
+  // Fade light paper and measure the dark strokes before trimming the margins.
+  const { width, height } = sheet;
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const rgba = pixels.data;
+  let left = width, top = height, right = -1, bottom = -1, count = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const light = (rgba[i] * 3 + rgba[i + 1] * 6 + rgba[i + 2]) / 10;
+    rgba[i + 3] = (225 - light) * 3;
+    if (light > 165) continue;
+    const x = (i / 4) % width;
+    const y = Math.floor(i / 4 / width);
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+    count++;
+  }
+  if (count < 12 || right - left < 3 || bottom - top < 2) {
+    throw new Error("No clear signature found. Try darker ink on a light background.");
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return { sheet, left, top, w: right - left + 1, h: bottom - top + 1 };
+}
+
 function createSignatureQuestion(question) {
   const group = document.createElement("fieldset");
   const legend = document.createElement("legend");
@@ -107,19 +149,65 @@ function createSignatureQuestion(question) {
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", `${question.label} drawing area`);
   help.className = "field-help";
-  help.textContent = question.helpText || "Sign using your mouse, stylus, or finger.";
   clearButton.className = "clear-signature";
   clearButton.type = "button";
   clearButton.textContent = "Clear signature";
   controls.className = "signature-controls";
-  controls.append(help, clearButton);
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.accept = "image/png,image/jpeg,image/webp";
+  picker.hidden = true;
+  const importButton = document.createElement("button");
+  importButton.type = "button";
+  importButton.className = "import-signature";
+  importButton.textContent = "Import signature";
+  const notice = document.createElement("p");
+  notice.className = "signature-message";
+  notice.setAttribute("role", "status");
+  help.textContent = "Draw above or import dark ink on a light or transparent background. PNG, JPG or WebP up to 10 MB.";
+  controls.append(importButton, clearButton);
+  importButton.addEventListener("click", () => picker.click());
+  picker.addEventListener("change", async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    picker.value = "";
+    importButton.disabled = clearButton.disabled = true;
+    notice.textContent = "Reading image...";
+    updateButtonState();
+    try {
+      const { sheet, left, top, w, h } = await readSignature(file);
+      const scale = Math.min((canvas.width - 80) / w, (canvas.height - 60) / h);
+      const fitted = document.createElement("canvas");
+      fitted.width = canvas.width;
+      fitted.height = canvas.height;
+      const ctx = fitted.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, fitted.width, fitted.height);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(sheet, left, top, w, h, (canvas.width - w * scale) / 2,
+        (canvas.height - h * scale) / 2, w * scale, h * scale);
+      if (fitted.toDataURL("image/jpeg", 0.9).length > 190000) {
+        throw new Error("Try a closer crop with a plain background.");
+      }
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(sheet, left, top, w, h, (canvas.width - w * scale) / 2,
+        (canvas.height - h * scale) / 2, w * scale, h * scale);
+      hasInk = true;
+      notice.textContent = "Signature imported. Check it above before submitting.";
+    } catch (error) {
+      notice.textContent = error.constructor === Error ? error.message : "Could not read that image. Try another file.";
+    } finally {
+      importButton.disabled = clearButton.disabled = false;
+      updateButtonState();
+    }
+  });
 
   if (!context) throw new Error("This browser does not support the signature pad.");
 
   context.lineCap = "round";
   context.lineJoin = "round";
   context.lineWidth = 5;
-  context.strokeStyle = "#18212f";
+  context.strokeStyle = "#35251c";
 
   function pointFromEvent(event) {
     const bounds = canvas.getBoundingClientRect();
@@ -130,6 +218,8 @@ function createSignatureQuestion(question) {
   }
 
   canvas.addEventListener("pointerdown", (event) => {
+    if (importButton.disabled) return;
+    notice.textContent = "";
     drawing = true;
     hasInk = true;
     canvas.setPointerCapture(event.pointerId);
@@ -159,6 +249,7 @@ function createSignatureQuestion(question) {
   canvas.addEventListener("pointercancel", stopDrawing);
 
   clearButton.addEventListener("click", () => {
+    notice.textContent = "";
     context.clearRect(0, 0, canvas.width, canvas.height);
     hasInk = false;
     updateButtonState();
@@ -167,14 +258,24 @@ function createSignatureQuestion(question) {
   signaturePads.set(question.id, {
     canvas,
     clear() {
+      notice.textContent = "";
       context.clearRect(0, 0, canvas.width, canvas.height);
       hasInk = false;
     },
-    hasInk: () => hasInk,
-    toDataUrl: () => canvas.toDataURL("image/png")
+    hasInk: () => hasInk && !importButton.disabled,
+    toDataUrl() {
+      const copy = document.createElement("canvas");
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      const ctx = copy.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, copy.width, copy.height);
+      ctx.drawImage(canvas, 0, 0);
+      return copy.toDataURL("image/jpeg", 0.9);
+    }
   });
 
-  group.append(legend, canvas, controls);
+  group.append(legend, canvas, controls, help, notice, picker);
   return group;
 }
 
@@ -188,7 +289,7 @@ function createTextQuestion(question) {
   label.textContent = question.label;
   input.id = question.id;
   input.name = question.id;
-  input.type = ["text", "number", "date"].includes(question.inputType) ? question.inputType : "text";
+  input.type = ["text", "email", "number", "date"].includes(question.inputType) ? question.inputType : "text";
   input.required = Boolean(question.required);
   input.placeholder = question.placeholder || "";
   if (question.autocomplete) input.autocomplete = question.autocomplete;
@@ -203,6 +304,30 @@ function createTextQuestion(question) {
   }
 
   group.append(label, input);
+  if (question.id === "email") {
+    group.classList.add("email-pair");
+    label.textContent = "Email address";
+    input.placeholder = "you@example.com";
+    const confirmLabel = document.createElement("label");
+    confirmLabel.htmlFor = "confirm-email";
+    confirmLabel.textContent = "Confirm email address";
+    const confirm = document.createElement("input");
+    confirm.type = "email";
+    confirm.id = confirmLabel.htmlFor;
+    confirm.required = true;
+    confirm.autocomplete = "off";
+    confirm.placeholder = input.placeholder;
+    const check = () => confirm.setCustomValidity(input.value === confirm.value ? "" : "Email addresses must match.");
+    input.addEventListener("input", check);
+    confirm.addEventListener("input", check);
+    const note = document.createElement("small");
+    note.id = "email-note";
+    note.textContent = "Your signed PDF will be sent here. It includes your health answers and signature.";
+    input.setAttribute("aria-describedby", note.id);
+    group.append(confirmLabel, confirm, note);
+  }
+  if (question.id === "signedDate") label.textContent = "Signed date";
+  if (question.id === "age") input.placeholder = "Age";
   return group;
 }
 
@@ -214,11 +339,6 @@ function todayAsInputDate() {
 
 function resolveInputDateValue(value) {
   return value === "today" ? todayAsInputDate() : String(value);
-}
-
-function formatInputDate(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[2]}/${match[3]}/${match[1]}` : value;
 }
 
 function createCheckboxQuestion(question) {
@@ -362,25 +482,53 @@ function renderQuestions(definition) {
   acceptButton.textContent = definition.submitLabel || "Submit";
 }
 
-function loadStoredAcceptances() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(saved) ? saved : [];
-  } catch {
-    return [];
-  }
-}
-
 function updateButtonState() {
   const ready = termsMarkdown !== null && questionsElement.dataset.loaded === "true";
-  acceptButton.disabled = !ready || !form.checkValidity() || !requiredSignaturesComplete();
-  exportButton.disabled = loadStoredAcceptances().length === 0;
+  acceptButton.disabled = sending || !ready || !form.checkValidity() || !requiredSignaturesComplete();
 }
 
 function requiredSignaturesComplete() {
   return getConfiguredQuestions()
     .filter((question) => question.type === "signature" && question.required)
     .every((question) => signaturePads.get(question.id)?.hasInk());
+}
+
+function showReceipt(bytes, message) {
+  const receipt = document.createElement("section");
+  receipt.className = "receipt";
+  const title = document.createElement("h2");
+  title.tabIndex = -1;
+  title.textContent = "Consent saved";
+  const description = document.createElement("p");
+  description.textContent = message;
+  const download = document.createElement("a");
+  download.className = "download-form";
+  download.download = "toolesspokes-consent.pdf";
+  download.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  download.textContent = "Download form";
+  const hint = document.createElement("small");
+  hint.textContent = "Your signed PDF includes health information. This download expires in 5 minutes.";
+  const done = document.createElement("button");
+  done.type = "button";
+  done.textContent = "Finish and close";
+  receipt.append(title, description, download, hint, done);
+  form.hidden = true;
+  form.after(receipt);
+  title.focus({preventScroll:true});
+  window.scrollTo(0, 0);
+
+  // Remove the private PDF before this device is handed to another client.
+  const timer = setTimeout(closeReceipt, 300000);
+  function closeReceipt() {
+    clearTimeout(timer);
+    window.removeEventListener("pagehide", closeReceipt);
+    URL.revokeObjectURL(download.href);
+    receipt.remove();
+    statusElement.textContent = "";
+    form.hidden = false;
+  }
+  done.addEventListener("click", closeReceipt);
+  window.addEventListener("pagehide", closeReceipt);
 }
 
 function collectAnswers() {
@@ -396,7 +544,6 @@ function collectAnswers() {
       value = `Other: ${form.elements[`${question.id}Other`].value.trim()}`;
     } else {
       value = field.value.trim();
-      if (question.inputType === "date") value = formatInputDate(value);
       if (question.inputType === "number" && value !== "") value = Number(value);
     }
 
@@ -415,60 +562,6 @@ function getSignatureDataUrl() {
   if (!signatureQuestion) return null;
   const signaturePad = signaturePads.get(signatureQuestion.id);
   return signaturePad?.hasInk() ? signaturePad.toDataUrl() : null;
-}
-
-async function sendPdfEmail(acceptance) {
-  if (!PDF_EMAIL_ENDPOINT.startsWith("https://script.google.com/macros/s/")) {
-    throw new Error("PDF email endpoint is not configured in app.js.");
-  }
-
-  const payload = {
-    ...acceptance,
-    termsTitle: document.querySelector("#page-title").textContent.trim(),
-    termsText: document.querySelector("#terms").innerText.trim(),
-    signatureDataUrl: getSignatureDataUrl(),
-    browser: navigator.userAgent
-  };
-
-  await fetch(PDF_EMAIL_ENDPOINT, {
-    method: "POST",
-    mode: "no-cors",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify(payload)
-  });
-}
-
-function exportAcceptances(acceptances) {
-  if (!window.XLSX) throw new Error("The Excel export library did not load.");
-
-  const questionColumns = new Map();
-  acceptances.forEach((acceptance) => {
-    (acceptance.answers || []).forEach((answer) => questionColumns.set(answer.id, answer.label));
-  });
-
-  const questionIds = [...questionColumns.keys()];
-  const rows = acceptances.map((acceptance) => {
-    const answers = new Map((acceptance.answers || []).map((answer) => [answer.id, answer.value]));
-    return [
-      new Date(acceptance.submittedAt),
-      acceptance.termsVersion,
-      acceptance.questionsVersion,
-      ...questionIds.map((id) => answers.get(id) ?? "")
-    ];
-  });
-  const headers = ["Submitted at", "Consent version", "Questions version", ...questionIds.map((id) => questionColumns.get(id))];
-  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows], { cellDates: true });
-  const workbook = XLSX.utils.book_new();
-
-  worksheet["!cols"] = [
-    { wch: 22 },
-    { wch: 16 },
-    { wch: 18 },
-    ...questionIds.map((id) => ({ wch: Math.min(55, Math.max(14, questionColumns.get(id).length + 2)) }))
-  ];
-  worksheet["!autofilter"] = { ref: worksheet["!ref"] };
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Consent Forms");
-  XLSX.writeFile(workbook, "tattoo-consent-submissions.xlsx", { cellDates: true, compression: true });
 }
 
 async function loadTerms() {
@@ -497,67 +590,48 @@ form.addEventListener("submit", async (event) => {
 
   if (!form.reportValidity() || !requiredSignaturesComplete() || !formDefinition || termsMarkdown === null) return;
 
-  const acceptance = {
-    submittedAt: new Date().toISOString(),
-    termsVersion: TERMS_VERSION,
-    questionsVersion: formDefinition.version || "unversioned",
-    answers: collectAnswers()
-  };
-  const acceptances = loadStoredAcceptances();
-  acceptances.push(acceptance);
-
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(acceptances));
-  } catch (error) {
-    statusElement.textContent = "Your browser blocked local storage. The consent form was not saved.";
-    statusElement.classList.add("error");
+  if (sending) return;
+  if (form.elements.email.value !== form.elements["confirm-email"].value) {
+    statusElement.textContent = "Email addresses must match.";
     return;
   }
-
-  let excelExported = false;
-  try {
-    exportAcceptances(acceptances);
-    excelExported = true;
-  } catch (error) {
-    statusElement.textContent = `Declaration saved locally, but Excel export failed: ${error.message}`;
-    statusElement.classList.add("error");
-  }
-
+  sending = true;
   acceptButton.disabled = true;
-  acceptButton.textContent = "Sending PDF...";
-  let emailRequested = false;
+  statusElement.textContent = "Saving your consent form...";
   try {
-    await sendPdfEmail(acceptance);
-    emailRequested = true;
+    const response = await fetch("/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        termsVersion: TERMS_VERSION,
+        questionsVersion: formDefinition.version,
+        answers: Object.fromEntries(collectAnswers().map(({id,value}) => [id,value])),
+        signature: getSignatureDataUrl()
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    form.reset();
+    document.querySelectorAll(".other-input").forEach(input => {
+      input.hidden = input.disabled = true;
+      input.required = false;
+    });
+    signaturePads.forEach(pad => pad.clear());
+    const message = result.sent
+      ? "Your signed PDF was sent."
+      : "We couldn't confirm your PDF email. Please contact the studio without submitting again.";
+    if (result.pdf) {
+      showReceipt(Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0)), message);
+    } else {
+      statusElement.textContent = "Consent saved. " + message;
+    }
   } catch (error) {
-    statusElement.textContent = `${excelExported ? "Excel downloaded. " : ""}${error.message}`;
+    statusElement.textContent = error instanceof TypeError || error instanceof SyntaxError
+      ? "Connection interrupted. Check with the studio before submitting again." : error.message;
     statusElement.classList.add("error");
-  }
-
-  form.reset();
-  document.querySelectorAll(".other-input").forEach((input) => {
-    input.hidden = true;
-    input.disabled = true;
-    input.required = false;
-  });
-  signaturePads.forEach((signaturePad) => signaturePad.clear());
-  acceptButton.textContent = formDefinition.submitLabel || "Submit";
-  updateButtonState();
-
-  if (excelExported && emailRequested) {
-    statusElement.textContent = "Declaration saved, Excel downloaded, and the PDF email request was sent.";
-    statusElement.classList.remove("error");
-  }
-});
-
-exportButton.addEventListener("click", () => {
-  try {
-    exportAcceptances(loadStoredAcceptances());
-    statusElement.textContent = "The Excel log has been downloaded.";
-    statusElement.classList.remove("error");
-  } catch (error) {
-    statusElement.textContent = error.message;
-    statusElement.classList.add("error");
+  } finally {
+    sending = false;
+    updateButtonState();
   }
 });
 

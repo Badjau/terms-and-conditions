@@ -1,5 +1,5 @@
 {
-  "version": "2026-07-13-tattoo-consent",
+  "version": "2026-12-12-tattoo-consent",
   "submitLabel": "Submit consent form",
   "sections": [
     {
@@ -13,6 +13,15 @@
           "placeholder": "Enter your full name",
           "autocomplete": "name",
           "maxLength": 120,
+          "required": true
+        },
+        {
+          "id": "email",
+          "type": "text",
+          "inputType": "email",
+          "label": "Email for your signed PDF (includes health answers and signature)",
+          "autocomplete": "email",
+          "maxLength": 254,
           "required": true
         },
         {

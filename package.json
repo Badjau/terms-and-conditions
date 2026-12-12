@@ -1,0 +1,16 @@
+{
+  "name": "toolesspokes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler pages dev",
+    "test": "node --test",
+    "deploy": "wrangler pages deploy --project-name toolesspokes --branch main"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}

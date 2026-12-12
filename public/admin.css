@@ -1,0 +1,13 @@
+[hidden] {display:none}
+button {padding:0 1rem}
+summary {cursor:pointer;font-weight:700;color:var(--accent)}
+.actions {display:flex;flex-wrap:wrap;gap:.6rem}
+article, details {border-top:1px solid var(--border);padding:1rem 0;overflow-wrap:anywhere}
+h2,p {margin:.25rem 0}
+#mail {display:grid;gap:1rem;margin-top:1rem}
+input {display:block;width:100%}
+#status {color:var(--muted)}
+#status.error {color:var(--danger)}
+article img {max-width:100%}
+article details {margin-top:1rem}
+article p {white-space:pre-wrap}

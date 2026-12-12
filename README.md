@@ -1,39 +1,37 @@
-# Tattoo Consent Form site
+# tooless.pokes consent forms
 
-A static site intended for GitHub Pages.
+- Form at https://toolesspokes.pages.dev/
+- Records and Gmail settings at https://toolesspokes.pages.dev/admin
 
-## Customize
+## Administration
 
-1. Edit `terms.txt` to change the terms. It supports headings, paragraphs, bold, italics, links, block quotes, and ordered or unordered lists.
-2. Edit the sections and questions in `questions.json` to add, remove, reorder, or change form content. Supported question types are `text`, `singleChoice`, `checkbox`, and `signature`. Text questions can use `text`, `number`, or `date` inputs, and a `singleChoice` question can include an `other` text field.
-3. Update the `version` in `questions.json` whenever its questions change.
-4. Update `TERMS_VERSION` in `app.js` whenever the terms change.
+Sign in with ADMIN_PASSWORD from the private .env file. Keep it in a password manager. The browser keeps the admin token in memory until sign-out or reload.
 
-## Test locally
+Enable Google 2-Step Verification and create an app password at https://myaccount.google.com/apppasswords. In /admin enter the Gmail address, 16-character app password and admin recipient. Use the same address twice to receive admin copies in the sending mailbox. Saving first checks SMTP authentication. Send a test form using non-sensitive data to check both inboxes.
 
-Because browsers do not allow `fetch()` from a page opened directly with `file://`, serve the folder locally. For example:
+The server checks the configured questions and saves the signed record in D1 before sending separate PDF attachments via smtp.gmail.com on port 465. Only the admin email links to the protected record. Sent means Gmail accepted the message. Retry failed messages from the records list. For interrupted requests, pending messages can be retried after two minutes. Check Gmail Sent first to avoid duplicates. PDF uses Helvetica and represents unsupported characters as Unicode codes. The record view preserves original text.
 
-```sh
-python -m http.server 8000
-```
+Health answers and signatures are sensitive. Verify recipients, protect both inboxes and restrict access to Cloudflare and the local .env file. Records remain in D1 until removed. Old browser histories and the previous Google Apps Script are separate. Retire the previous script deployment if it is no longer needed.
 
-Then visit `http://localhost:8000`.
+## Development and deployment
 
-## Submission storage and Excel export
+Use Node 24 and npm ci. For a new checkout copy .env.example to .env and restore the existing secrets from private storage. For an independent installation generate two separate random 32-byte hex strings for ADMIN_PASSWORD and SETTINGS_KEY. Never commit .env or place it under public/. Keep SETTINGS_KEY stable because it encrypts the Gmail settings in D1.
 
-GitHub Pages is a static host and cannot modify an Excel file in the repository. This site stores submission history in the visitor's browser (`localStorage`) and downloads `tattoo-consent-submissions.xlsx` after each submission. The **Download Excel log** button exports the browser's complete local history again.
+Optional GMAIL_ACCOUNT, GMAIL_APP_PASSWORD and ADMIN_EMAIL initialize mail. The admin recipient defaults to the sender. Encrypted changes from /admin take precedence over these defaults and do not edit .env. Use a dedicated .env containing only these five keys.
 
-The Excel writer is pinned to SheetJS `0.20.3` from its official CDN. For a shared, authoritative log across visitors and devices, connect the form to a backend. Never put Google service-account credentials or another secret in frontend JavaScript; `.gitignore` does not protect a credential delivered to a browser.
+    npm test
+    npx wrangler d1 migrations apply DB --local
+    npm run dev
 
-## PDF email setup
+Use a separate local database and leave Gmail blank during local tests. To update the existing Pages site, sign in with wrangler login, then run
 
-The form sends each completed consent form to a Google Apps Script web app. The script creates a temporary Google Doc, converts it to PDF, emails the PDF, and moves the temporary document to trash.
+    npx wrangler d1 migrations apply DB --remote
+    npm run deploy
 
-1. Create a standalone project at `script.google.com`.
-2. Copy `google-apps-script/Code.gs` and `google-apps-script/appsscript.json` into that project.
-3. Set or confirm the fixed `RECIPIENT_EMAIL` in `Code.gs`.
-4. Deploy the project as a web app that executes as you and is accessible to anyone who may submit the form.
-5. Copy the deployed `/exec` URL into `PDF_EMAIL_ENDPOINT` in `app.js`.
-6. Submit a test consent form and confirm the PDF arrives before publishing the site.
+Only when setting or changing production secrets, run the following before deploying
 
-No Google credential file belongs in this repository. Apps Script handles authorization in the Google account that owns the deployment. The public endpoint has a fixed recipient and validates payload size, but it can still be targeted for spam; use a managed e-signature or protected backend if stronger abuse controls or identity verification are required.
+    npx wrangler pages secret bulk .env --project-name toolesspokes
+
+Cloudflare Pages serves public/ and routes /api/* to functions/api/[[path]].js. The project uses the toolesspokes-consent D1 binding in wrangler.jsonc. Deploy to Pages to preserve the short hostname. There is no Git-based automatic deployment.
+
+Edit public/terms.txt and update the terms version in public/app.js and worker.js together. Update public/questions.json and its version when changing questions. Preserve the fullName, email and signature fields used by the backend.
